@@ -2060,10 +2060,11 @@ article,section{background:white;border:1px solid #d5dfe1;border-radius:10px;pad
 .scroll{overflow-x:auto}table{width:100%;border-collapse:collapse;margin-top:12px}th,td{text-align:right;padding:10px 8px;border-bottom:1px solid #e4eaec;font-variant-numeric:tabular-nums}th{font-size:12px;color:#465b65}th:first-child,td:first-child{text-align:left;overflow-wrap:anywhere;min-width:145px}progress{width:60px;height:7px;accent-color:#007b68;display:block;margin-left:auto}
 </style>
 <main><header><h1>Бонусные курсы</h1><button id="reset" hidden>Сбросить фильтры</button></header>
-<p id="message" role="status">Ожидаем строки от Grist. В правой панели выберите чтение выбранной таблицы и откройте виджету пять нужных столбцов.</p>
-<details id="setup" open><summary>Настроить поля таблицы</summary><div id="bindings" class="filters"></div></details><div id="dashboard" hidden><div class="filters" id="filters"></div><div class="cards" id="cards"></div>
+<p id="message" role="status">Откройте настройки виджета в боковой панели Grist и выберите пять столбцов.</p>
+<div id="dashboard" hidden><div class="filters" id="filters"></div><div class="cards" id="cards"></div>
 <section><div class="toolbar"><h2>Выдача доступов</h2><label>Группировать по<select id="group"></select></label></div>
-<div class="scroll"><table><thead><tr><th id="dimension"></th><th>Всего</th><th>Выдано</th><th>Ожидают</th><th>Доля выданных</th></tr></thead><tbody id="body"></tbody></table></div></section></div></main>
+<div class="scroll"><table><thead><tr><th id="dimension"></th><th>Всего</th><th>Выдано</th><th>Ожидают</th><th>Доля выданных</th></tr></thead><tbody id="body"></tbody></table></div></section>
+<section id="stream-section" hidden style="margin-top:16px"><h2>Разбивка по потокам</h2><div class="scroll"><table><thead><tr><th>Поток</th><th>Всего</th><th>Выдано</th><th>Ожидают</th><th>Доля выданных</th></tr></thead><tbody id="stream-body"></tbody></table></div></section></div></main>
 <script>
 const byId = id => document.getElementById(id);
 const fields = {main:'Основной курс', bonus:'Бонусный курс', stream:'Come in поток', kind:'Тип', date:'Дата старта'};
@@ -2089,6 +2090,8 @@ function append(parent,tag,text) {
 }
 for (const key of dimensions) {
   byId('group').add(new Option(labels[key],key));
+}
+for (const key of ['main','bonus','kind']) {
   const label = append(byId('filters'),'label',labels[key]);
   const select = append(label,'select','');
   filters.set(key,select);
@@ -2111,6 +2114,12 @@ function render() {
   }
   const key = byId('group').value;
   byId('dimension').textContent = labels[key];
+  renderGroups(selected,key,byId('body'));
+  const showStreams = filters.get('main').selectedIndex > 0;
+  byId('stream-section').hidden = !showStreams;
+  if (showStreams) renderGroups(selected,'stream',byId('stream-body'));
+}
+function renderGroups(selected,key,body) {
   const groups = new Map();
   for (const row of selected) {
     const stats = groups.get(row[key]) || {count:0,issued:0};
@@ -2118,7 +2127,6 @@ function render() {
     if (row.issued) stats.issued++;
     groups.set(row[key],stats);
   }
-  const body = byId('body');
   body.replaceChildren();
   for (const [name,stats] of [...groups].sort((a,b) => (b[1].count-b[1].issued)-(a[1].count-a[1].issued) || b[1].count-a[1].count || a[0].localeCompare(b[0],'ru'))) {
     const tr = append(body,'tr','');
@@ -2131,24 +2139,13 @@ function render() {
   }
   if (!selected.length) append(append(body,'tr',''),'td','Нет записей для этой выборки').colSpan = 5;
 }
-const bindings = new Map();
-let sourceRows = [];
-let columnIds = [];
-let assignments = {};
 const notice = byId('message');
-function normalize(name) {
-  return name.toLowerCase().replace(/[^a-zа-яё0-9]/gu,'');
-}
-function updateDashboard() {
-  const values = Object.values(assignments);
-  const ready = Object.keys(fields).every(key => columnIds.includes(assignments[key])) && new Set(values).size === 5;
-  byId('dashboard').hidden = !ready;
+function updateDashboard(sourceRows,assignments) {
+  const ready = Object.keys(fields).every(key => assignments && assignments[key]);
   notice.hidden = ready;
+  byId('dashboard').hidden = !ready;
   if (!ready) {
     byId('reset').hidden = true;
-    byId('setup').open = true;
-    notice.textContent = columnIds.length ? 'Выберите пять разных столбцов ниже. Если нужного столбца нет в списке, добавьте его в видимые столбцы справа.' :
-      'Grist ответил. Чтобы выбрать поля, нужна хотя бы одна видимая строка и пять видимых столбцов.';
     return;
   }
   rows = sourceRows.map(record => {
@@ -2172,43 +2169,23 @@ function updateDashboard() {
     render();
 }
 
-for (const [key,title] of Object.entries(fields)) {
-  const label = append(byId('bindings'),'label',title);
-  const select = append(label,'select','');
-  select.add(new Option('Ожидание данных',''));
-  select.disabled = true;
-  bindings.set(key,select);
-  select.onchange = () => {
-    assignments[key] = select.value;
-    try { localStorage.setItem(storageKey(), JSON.stringify(assignments)); } catch {}
-    updateDashboard();
-  };
-}
-function storageKey() {
-  return 'bonus-fields-v3:' + JSON.stringify(columnIds);
-}
-if (!window.grist) {
-  notice.textContent = 'Не удалось запустить библиотеку Grist.';
-} else {
-  grist.onRecords(records => {
-    sourceRows = records;
-    if (records.length || !columnIds.length) {
-      columnIds = Object.keys(records[0] || {}).filter(id => id !== 'id').sort();
-      let saved = {};
-      try { saved = JSON.parse(localStorage.getItem(storageKey())) || {}; } catch {}
-      for (const [key,select] of bindings) {
-        const previous = assignments[key] || saved[key];
-        assignments[key] = columnIds.includes(previous) ? previous :
-          columnIds.find(id => normalize(id) === normalize(fields[key])) || '';
-        select.replaceChildren(new Option('Выберите столбец',''));
-        for (const id of columnIds) select.add(new Option(id,id));
-        select.value = assignments[key];
-        select.disabled = !columnIds.length;
-      }
-    }
-    updateDashboard();
+const descriptions = {
+  main:'Курс, к которому полагается бонус.',
+  bonus:'Курс, на который выдаётся доступ.',
+  stream:'Номер или название потока. Пустое значение означает асинхронный курс.',
+  kind:'Например, акция.',
+  date:'Дата выдачи доступа. Пустая ячейка означает, что доступ ещё не выдан.'
+};
+if (window.grist) {
+  grist.onRecords(updateDashboard);
+  grist.ready({
+    requiredAccess:'read table',
+    columns:Object.keys(fields).map(name => ({
+      name, title:fields[name], type:'Any', description:descriptions[name]
+    }))
   });
-  grist.ready({requiredAccess:'read table'});
+} else {
+  notice.textContent = 'Не удалось запустить библиотеку Grist.';
 }
 </script>
 </html>
