@@ -3,7 +3,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Бонусные курсы</title>
-<script src="grist-plugin-api.js"></script>
+<script src="https://docs.getgrist.com/grist-plugin-api.js"></script>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f6f8fa;color:#192e37;font:14px/1.45 system-ui,sans-serif}
 main{max-width:1280px;margin:auto;padding:clamp(12px,3vw,34px)}h1{font-size:clamp(22px,4vw,34px);letter-spacing:-.04em;margin:0}h2{font-size:18px;margin:0}
@@ -85,7 +85,9 @@ function render() {
   }
   if (!selected.length) append(append(body,'tr',''),'td','Нет записей для этой выборки').colSpan = 5;
 }
-if (window.grist) {
+if (!window.grist) {
+  byId('message').textContent = 'Не удалось загрузить библиотеку Grist. Проверьте доступность docs.getgrist.com и обновите страницу.';
+} else {
   grist.ready({requiredAccess:'read table',columns:Object.entries(fields).map(([name,title]) => ({name,title}))});
   grist.onRecords((records,mappings) => {
     const ready = Object.keys(fields).every(key => mappings && mappings[key]);
