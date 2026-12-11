@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Бонусные курсы</title>
+<script src="grist-plugin-api.js"></script>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f6f8fa;color:#192e37;font:14px/1.45 system-ui,sans-serif}
+main{max-width:1280px;margin:auto;padding:clamp(12px,3vw,34px)}h1{font-size:clamp(22px,4vw,34px);letter-spacing:-.04em;margin:0}h2{font-size:18px;margin:0}
+header,.toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.filters,.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));gap:10px;margin:16px 0}
+label{display:grid;gap:4px;color:#40535d;font-size:13px}select,button{font:inherit;color:inherit;background:white;border:1px solid #bac8cb;border-radius:6px;padding:7px;min-width:0;width:100%}button{width:auto;cursor:pointer}
+article,section{background:white;border:1px solid #d5dfe1;border-radius:10px;padding:16px}article strong{display:block;font-size:28px;font-variant-numeric:tabular-nums}article:nth-child(2){border-top:3px solid #007b68}article:nth-child(3){border-top:3px solid #c57d1c}
+.scroll{overflow-x:auto}table{width:100%;border-collapse:collapse;margin-top:12px}th,td{text-align:right;padding:10px 8px;border-bottom:1px solid #e4eaec;font-variant-numeric:tabular-nums}th{font-size:12px;color:#465b65}th:first-child,td:first-child{text-align:left;overflow-wrap:anywhere;min-width:145px}progress{width:60px;height:7px;accent-color:#007b68;display:block;margin-left:auto}
+</style>
+<main><header><h1>Бонусные курсы</h1><button id="reset" hidden>Сбросить фильтры</button></header>
+<p id="message" role="status">Подключите таблицу и выберите пять колонок в настройках виджета.</p>
+<div id="dashboard" hidden><div class="filters" id="filters"></div><div class="cards" id="cards"></div>
+<section><div class="toolbar"><h2>Выдача доступов</h2><label>Группировать по<select id="group"></select></label></div>
+<div class="scroll"><table><thead><tr><th id="dimension"></th><th>Всего</th><th>Выдано</th><th>Ожидают</th><th>Доля выданных</th></tr></thead><tbody id="body"></tbody></table></div></section></div></main>
+<script>
+const byId = id => document.getElementById(id);
+const fields = {main:'Основной курс', bonus:'Бонусный курс', stream:'Come in поток', kind:'Тип', date:'Дата старта'};
+const dimensions = ['bonus','main','stream','kind'];
+const labels = {...fields, stream:'Поток'};
+const filters = new Map();
+let rows = [];
+function present(value) {
+  return value != null && String(value).trim() !== '';
+}
+function caption(key,value) {
+  if (value) return value;
+  return key === 'stream' ? 'Асинхронно' : 'Не указано';
+}
+function percentage(part,total) {
+  return total ? (100*part/total).toLocaleString('ru-RU',{maximumFractionDigits:1})+' %' : '—';
+}
+function append(parent,tag,text) {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  parent.append(node);
+  return node;
+}
+for (const key of dimensions) {
+  byId('group').add(new Option(labels[key],key));
+  const label = append(byId('filters'),'label',labels[key]);
+  const select = append(label,'select','');
+  filters.set(key,select);
+  select.onchange = render;
+}
+byId('group').onchange = render;
+byId('reset').onclick = () => {
+  for (const select of filters.values()) select.selectedIndex = 0;
+  render();
+};
+function render() {
+  const selected = rows.filter(row => Array.from(filters).every(([key,select]) =>
+    select.selectedIndex === 0 || select.value === row[key]));
+  byId('reset').hidden = !Array.from(filters.values()).some(s => s.selectedIndex > 0);
+  const issued = selected.filter(r => r.issued).length;
+  byId('cards').replaceChildren();
+  for (const [label,value] of [['Всего записей',selected.length],['Доступ выдан',issued],['Ожидают доступа',selected.length-issued],['Доля выданных',percentage(issued,selected.length)]]) {
+    const card = append(byId('cards'),'article',label);
+    append(card,'strong',value);
+  }
+  const key = byId('group').value;
+  byId('dimension').textContent = labels[key];
+  const groups = new Map();
+  for (const row of selected) {
+    const stats = groups.get(row[key]) || {count:0,issued:0};
+    stats.count++;
+    if (row.issued) stats.issued++;
+    groups.set(row[key],stats);
+  }
+  const body = byId('body');
+  body.replaceChildren();
+  for (const [name,stats] of [...groups].sort((a,b) => (b[1].count-b[1].issued)-(a[1].count-a[1].issued) || b[1].count-a[1].count || a[0].localeCompare(b[0],'ru'))) {
+    const tr = append(body,'tr','');
+    for (const value of [caption(key,name),stats.count,stats.issued,stats.count-stats.issued]) append(tr,'td',value);
+    const cell = append(tr,'td',percentage(stats.issued,stats.count));
+    const bar = append(cell,'progress','');
+    bar.max = stats.count;
+    bar.value = stats.issued;
+    bar.setAttribute('aria-label','Доля выданных доступов');
+  }
+  if (!selected.length) append(append(body,'tr',''),'td','Нет записей для этой выборки').colSpan = 5;
+}
+if (window.grist) {
+  grist.ready({requiredAccess:'read table',columns:Object.entries(fields).map(([name,title]) => ({name,title}))});
+  grist.onRecords((records,mappings) => {
+    const ready = Object.keys(fields).every(key => mappings && mappings[key]);
+    byId('message').hidden = ready;
+    byId('dashboard').hidden = !ready;
+    if (!ready) { byId('reset').hidden = true; return; }
+    rows = (grist.mapColumnNames(records) || []).map(record => {
+      const row = {issued:present(record.date)};
+      for (const key of dimensions) row[key] = present(record[key]) ? String(record[key]).trim() : '';
+      return row;
+    });
+    for (const [key,select] of filters) {
+      const previous = select.selectedIndex > 0 ? select.value : null;
+      select.replaceChildren(new Option('Все',''));
+      const values = [...new Set(rows.map(r => r[key]))].sort((a,b) => a.localeCompare(b,'ru',{numeric:true}));
+      for (const value of values) {
+        const option = new Option(caption(key,value),value);
+        select.add(option);
+        option.selected = value === previous;
+      }
+    }
+    render();
+  });
+}
+</script>
+</html>
